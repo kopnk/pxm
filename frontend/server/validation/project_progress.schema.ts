@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INSTALLMENTS } from "~/lib/projectFinancialEnums";
 import { DEFAULT_PAGE_LIMIT } from "~/lib/pagination";
 
 export const progressStatusEnum = z.enum([
@@ -47,7 +48,7 @@ export const updateProjectProgressSchema =
 export const projectProgressExportQueryZ = z.object({
   search: z.string().max(500).optional(),
   material: z.string().max(500).optional(),
-  installment: z.enum(["1st", "2nd", "3rd", "Final"]).optional(),
+  installment: z.enum(INSTALLMENTS).optional(),
   stage: z.string().max(120).optional(),
   stageDateType: z.enum(["planned", "actual"]).optional(),
   status: z.string().max(120).optional(),

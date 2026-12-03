@@ -1,3 +1,4 @@
+import { INSTALLMENTS } from "~/lib/projectFinancialEnums";
 const FINANCIAL_STATUSES = [
   "draft",
   "issued",
@@ -186,7 +187,7 @@ export function matchesProjectFinancialsListFilters(
         ? record.clientInstallment
         : record.partnerInstallment;
     if (
-      ["1st", "2nd", "3rd", "Final"].includes(installment) &&
+      (INSTALLMENTS as readonly string[]).includes(installment) &&
       recordInstallment !== installment
     ) {
       return false;

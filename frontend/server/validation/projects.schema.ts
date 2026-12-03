@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INSTALLMENTS } from "~/lib/projectFinancialEnums";
 import { DEFAULT_PAGE_LIMIT } from "~/lib/pagination";
 
 export const createProjectSchema = z.object({
@@ -28,7 +29,7 @@ export const updateProjectSchema = createProjectSchema.partial();
 export const projectsExportQueryZ = z.object({
   search: z.string().max(500).optional(),
   status: z.enum(["active", "closed", "cancelled"]).optional(),
-  installment: z.enum(["1st", "2nd", "3rd", "Final"]).optional(),
+  installment: z.enum(INSTALLMENTS).optional(),
   regionId: z.string().uuid().optional(),
   subRegionId: z.string().uuid().optional(),
   page: z.coerce.number().int().min(1).optional().default(1),

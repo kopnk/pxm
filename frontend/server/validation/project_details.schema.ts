@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INSTALLMENTS } from "~/lib/projectFinancialEnums";
 import { DEFAULT_PAGE_LIMIT } from "~/lib/pagination";
 
 export const createProjectDetailSchema = z.object({
@@ -53,7 +54,7 @@ export type UpdateProjectDetailInput = z.infer<typeof updateProjectDetailSchema>
 export const projectDetailsExportQueryZ = z.object({
   search: z.string().max(500).optional(),
   material: z.string().max(500).optional(),
-  installment: z.enum(["1st", "2nd", "3rd", "Final"]).optional(),
+  installment: z.enum(INSTALLMENTS).optional(),
   projectId: z.string().uuid().optional(),
   status: z
     .enum(["active", "delay", "closed", "cancelled"])

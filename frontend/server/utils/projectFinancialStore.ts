@@ -1,3 +1,4 @@
+import { PROJECT_FINANCIAL_BULK_MAX_ROWS } from "~/lib/projectFinancialEnums";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
@@ -878,8 +879,8 @@ export type CreateProjectFinancialParams = Omit<
 export async function createProjectFinancialRecords(
   paramsList: CreateProjectFinancialParams[],
 ) {
-  if (!paramsList.length || paramsList.length > 50) {
-    throw createValidationError("Bulk creation accepts 1 to 50 rows");
+  if (!paramsList.length || paramsList.length > PROJECT_FINANCIAL_BULK_MAX_ROWS) {
+    throw createValidationError(`Bulk creation accepts 1 to ${PROJECT_FINANCIAL_BULK_MAX_ROWS} rows`);
   }
 
   const records = await Promise.all(

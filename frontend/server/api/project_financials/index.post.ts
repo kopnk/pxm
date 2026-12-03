@@ -1,6 +1,9 @@
-import { defineEventHandler, readBody, createError } from "h3";
+import { defineEventHandler, readBody, createError, getRequestHeader } from "h3";
 import { parseBody } from "~/server/utils/zod";
-import { createProjectFinancialBulkSchema } from "~/server/validation/project_financials.schema";
+import {
+  createProjectFinancialArraySchema,
+  createProjectFinancialSchema,
+} from "~/server/validation/project_financials.schema";
 import { successResponse } from "~/server/utils/response";
 import { requireRole } from "~/server/utils/authorize";
 import { logAudit } from "~/server/utils/audit";
@@ -10,7 +13,13 @@ import {
   type CreateProjectFinancialParams,
 } from "~/server/utils/projectFinancialStore";
 
+/** 50 full rows serialize to ~40 KB; reject anything far larger before parsing it. */
+const MAX_BODY_BYTES = 512 * 1024;
+
 export default defineEventHandler(async (event) => {
+  if (Number(getRequestHeader(event, "content-length") ?? 0) > MAX_BODY_BYTES) {
+    throw createError({ statusCode: 413, statusMessage: "Payload too large" });
+  }
   const rawBody = await readBody(event);
   const isBulkPayload = Array.isArray(rawBody);
   const forbidden = requireRole(event, isBulkPayload ? ["superadmin"] : ["admin", "superadmin"]);
@@ -21,8 +30,10 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: "Unauthorized" });
   }
 
-  const parsed = parseBody(createProjectFinancialBulkSchema, rawBody);
-  const payload = Array.isArray(parsed) ? parsed : [parsed];
+  // Parse with the concrete schema (not the union) so errors keep their row/field path.
+  const payload = isBulkPayload
+    ? parseBody(createProjectFinancialArraySchema, rawBody)
+    : [parseBody(createProjectFinancialSchema, rawBody)];
 
   const createParams: CreateProjectFinancialParams[] = payload.map((body) => ({
     projectId: body.projectId,

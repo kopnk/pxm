@@ -11,7 +11,7 @@ import { useRefDocumentFields } from "@/composables/useProjectRefDocuments";
 import { useFormHandler } from "@/composables/useFormHandler";
 import { toastSuccessCreated } from "@/composables/useToastMessages";
 import { useNotify } from "@/composables/useNotify";
-import { useAuthStore } from "@/stores/auth";
+import { useProjectFinancialBulkUpload } from "@/composables/useProjectFinancialBulkUpload";
 import { apiFetch } from "~/utils/apiFetch";
 import {
   emptyProjectFinancialForm,
@@ -33,170 +33,18 @@ import {
 definePageMeta({});
 
 const router = useRouter();
-const { createProjectFinancial, createProjectFinancialsBulk } = useProjectFinancialsApi();
+const { createProjectFinancial } = useProjectFinancialsApi();
 const { uploadProjectFile, createProjectFileByUrl } = useProjectFilesApi();
 const { loading, handle } = useFormHandler();
 const notify = useNotify();
-const authStore = useAuthStore();
-const bulkFileInput = ref<HTMLInputElement | null>(null);
-const bulkFlow = ref<"in" | "out">("in");
-const bulkLoading = ref(false);
-const loadXlsx = () => import("xlsx");
-const canBulkUpload = computed(() => authStore.user?.role?.toLowerCase() === "superadmin");
-const BULK_MAX_ROWS = 50;
-const BULK_HEADERS = {
-  in: ["projectId", "projectDetailId", "partnerId", "siteName", "materialName", "qtyPartner", "unitPricePartner", "pph", "taxIn", "partnerInstallment", "partnerInstallmentPercent", "poNumberPartner", "poDatePartner", "invoiceNumberPartner", "invoiceDatePartner", "fpNumberPartner", "fpDatePartner", "bastNumber", "bastDate", "status", "stage", "note"],
-  out: ["projectId", "projectDetailId", "clientId", "qtyClient", "unitPriceClient", "taxOut", "clientInstallment", "clientInstallmentPercent", "poNumberClient", "poDateClient", "invoiceNumberClient", "invoiceDateClient", "fpNumberClient", "fpDateClient", "bastNumber", "bastDate", "paidNumber", "paidDate", "status", "stage", "note"],
-} as const;
-
-const bulkText = (value: unknown) => String(value ?? "").trim() || null;
-const bulkDate = (value: unknown) => {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86_400_000);
-    if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10);
-  }
-
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-  }
-
-  const date = bulkText(value);
-  const match = date?.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s.*)?$/);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : date;
-};
-const bulkNumber = (value: unknown) => {
-  if (value == null || value === "") return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  const text = String(value).trim().replace(/\s/g, "");
-  if (!text) return null;
-  const lastComma = text.lastIndexOf(",");
-  const lastDot = text.lastIndexOf(".");
-  const normalized = lastComma >= 0 && lastDot >= 0
-    ? lastComma > lastDot ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "")
-    : lastComma >= 0 ? text.replace(",", ".")
-    : /^\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, "") : text;
-  const number = Number(normalized);
-  return Number.isFinite(number) ? number : null;
-};
-const loadBulkReferenceItems = async (path: string) => {
-  const first = await apiFetch<any>(path, { query: { page: 1, limit: 1000 } });
-  const items = Array.isArray(first?.data?.items) ? [...first.data.items] : [];
-  const totalPages = Math.max(1, Number(first?.data?.totalPages) || 1);
-  for (let page = 2; page <= totalPages; page += 1) {
-    const response = await apiFetch<any>(path, { query: { page, limit: 1000 } });
-    if (Array.isArray(response?.data?.items)) items.push(...response.data.items);
-  }
-  return items;
-};
-const downloadBulkTemplate = async (flow: "in" | "out") => {
-  if (!canBulkUpload.value) return notify.warning("Only superadmin can use bulk upload");
-  try {
-    const XLSX = await loadXlsx();
-    const [projectItems, detailItems, partyItems] = await Promise.all([
-      loadBulkReferenceItems("/api/projects"),
-      loadBulkReferenceItems("/api/project_details"),
-      loadBulkReferenceItems(flow === "in" ? "/api/partners" : "/api/clients"),
-    ]);
-    const headers = BULK_HEADERS[flow];
-    const partyKey = flow === "in" ? "partnerId" : "clientId";
-    const projectsById = new Map(
-      projectItems.map((item: any) => [String(item.id ?? ""), item]),
-    );
-    const detailReferenceRows = detailItems
-      .map((item: any) => {
-        const project = projectsById.get(String(item.projectId ?? ""));
-        if (!project) return null;
-        return {
-          projectName: project.projectName ?? "",
-          poNumber: project.poNumber ?? "",
-          siteName: item.siteName ?? item.detailsListSite ?? "",
-          materialName: item.materialName ?? "",
-          quantity: item.quantity ?? "",
-          projectId: item.projectId ?? "",
-          projectDetailId: item.id ?? "",
-        };
-      })
-      .filter(Boolean);
-    const sampleDetail = detailReferenceRows[0];
-    const row = Object.fromEntries(headers.map((header) => [header, ""]));
-    Object.assign(row, {
-      projectId: sampleDetail?.projectId ?? "",
-      projectDetailId: sampleDetail?.projectDetailId ?? "",
-      ...(flow === "in"
-        ? {
-            siteName: sampleDetail?.siteName ?? "",
-            materialName: sampleDetail?.materialName ?? "",
-          }
-        : {}),
-      [partyKey]: partyItems[0]?.id ?? "",
-      ...(flow === "in"
-        ? { qtyPartner: 1, unitPricePartner: 0 }
-        : { qtyClient: 1, unitPriceClient: 0 }),
-      status: "draft",
-      stage: 1,
-    });
-    const workbook = XLSX.utils.book_new();
-    const inputSheet = XLSX.utils.json_to_sheet([row], { header: [...headers] });
-    for (const [column, header] of headers.entries()) {
-      if (!header.toLowerCase().includes("date")) continue;
-      for (let rowIndex = 1; rowIndex <= BULK_MAX_ROWS; rowIndex += 1) {
-        inputSheet[XLSX.utils.encode_cell({ r: rowIndex, c: column })] = {
-          t: "n",
-          z: "dd/mm/yyyy",
-        };
-      }
-    }
-    const inputRange = XLSX.utils.decode_range(inputSheet["!ref"] ?? "A1:A1");
-    inputRange.e.r = Math.max(inputRange.e.r, BULK_MAX_ROWS);
-    inputSheet["!ref"] = XLSX.utils.encode_range(inputRange);
-    XLSX.utils.book_append_sheet(workbook, inputSheet, flow === "in" ? "partner_in" : "client_out");
-    XLSX.utils.book_append_sheet(
-      workbook,
-      XLSX.utils.json_to_sheet(detailReferenceRows),
-      "project_detail_reference",
-    );
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(partyItems.map((item: any) => ({ name: item.name ?? "", [partyKey]: item.id ?? "" }))), flow === "in" ? "partner_reference" : "client_reference");
-    XLSX.writeFile(workbook, `project-financial-${flow === "in" ? "partner-in" : "client-out"}-template.xlsx`, { compression: true });
-  } catch (error: any) {
-    notify.error(error?.data?.message || error?.message || "Failed to download bulk template");
-  }
-};
-const openBulkUpload = (flow: "in" | "out") => {
-  if (!canBulkUpload.value) return notify.warning("Only superadmin can use bulk upload");
-  bulkFlow.value = flow;
-  bulkFileInput.value?.click();
-};
-const handleBulkUpload = async (event: Event) => {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0]; input.value = "";
-  if (!file || !canBulkUpload.value) return;
-  try {
-    bulkLoading.value = true;
-    const XLSX = await loadXlsx();
-    const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
-    const sheet = workbook.Sheets[workbook.SheetNames[0] ?? ""];
-    const rows = sheet ? XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" }) : [];
-    if (!rows.length) return notify.warning("Excel file is empty");
-    if (rows.length > BULK_MAX_ROWS) return notify.warning(`Excel file can contain a maximum of ${BULK_MAX_ROWS} rows`);
-    const invalid = rows.findIndex((row) => {
-      const isIn = bulkFlow.value === "in";
-      const installment = bulkText(row[isIn ? "partnerInstallment" : "clientInstallment"]);
-      const installmentPercent = bulkNumber(row[isIn ? "partnerInstallmentPercent" : "clientInstallmentPercent"]);
-      return !bulkText(row.projectId) || !bulkText(row.projectDetailId) || !bulkText(row[isIn ? "partnerId" : "clientId"]) || bulkNumber(row[isIn ? "qtyPartner" : "qtyClient"]) == null || bulkNumber(row[isIn ? "unitPricePartner" : "unitPriceClient"]) == null || (installment != null && !(installmentPercent != null && installmentPercent > 0));
-    });
-    if (invalid >= 0) return notify.warning(`Row ${invalid + 2} has required data missing`);
-    const payload = rows.map((row) => ({
-      projectId: bulkText(row.projectId), projectDetailId: bulkText(row.projectDetailId), flowDirection: bulkFlow.value,
-      status: bulkText(row.status) || "draft", stage: bulkNumber(row.stage) || 1, note: bulkText(row.note),
-      bastNumber: bulkText(row.bastNumber), bastDate: bulkDate(row.bastDate),
-      ...(bulkFlow.value === "in" ? { partnerId: bulkText(row.partnerId), qtyPartner: bulkNumber(row.qtyPartner), unitPricePartner: bulkNumber(row.unitPricePartner), pph: bulkNumber(row.pph), taxIn: bulkNumber(row.taxIn), partnerInstallment: bulkText(row.partnerInstallment), partnerInstallmentPercent: bulkNumber(row.partnerInstallmentPercent), poNumberPartner: bulkText(row.poNumberPartner), poDatePartner: bulkDate(row.poDatePartner), invoiceNumberPartner: bulkText(row.invoiceNumberPartner), invoiceDatePartner: bulkDate(row.invoiceDatePartner), fpNumberPartner: bulkText(row.fpNumberPartner), fpDatePartner: bulkDate(row.fpDatePartner) } : { clientId: bulkText(row.clientId), qtyClient: bulkNumber(row.qtyClient), unitPriceClient: bulkNumber(row.unitPriceClient), taxOut: bulkNumber(row.taxOut), clientInstallment: bulkText(row.clientInstallment), clientInstallmentPercent: bulkNumber(row.clientInstallmentPercent), poNumberClient: bulkText(row.poNumberClient), poDateClient: bulkDate(row.poDateClient), invoiceNumberClient: bulkText(row.invoiceNumberClient), invoiceDateClient: bulkDate(row.invoiceDateClient), fpNumberClient: bulkText(row.fpNumberClient), fpDateClient: bulkDate(row.fpDateClient), paidNumber: bulkText(row.paidNumber), paidDate: bulkDate(row.paidDate) }),
-    }));
-    await createProjectFinancialsBulk(payload);
-    notify.success(`Success! Project financial bulk created (${payload.length} row).`);
-    await router.push("/project-financials");
-  } catch (error: any) { notify.error(error?.data?.message || error?.message || "Bulk upload failed"); }
-  finally { bulkLoading.value = false; }
-};
+const {
+  fileInput: bulkFileInput,
+  loading: bulkLoading,
+  canBulkUpload,
+  downloadTemplate: downloadBulkTemplate,
+  openUpload: openBulkUpload,
+  handleUpload: handleBulkUpload,
+} = useProjectFinancialBulkUpload();
 
 const projects = ref<{ id: string; projectName?: string; poNumber?: string }[]>(
   [],

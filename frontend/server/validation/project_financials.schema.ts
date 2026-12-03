@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  FINANCIAL_STATUSES,
+  INSTALLMENTS,
+  PROJECT_FINANCIAL_BULK_MAX_ROWS,
+} from "~/lib/projectFinancialEnums";
 import { DEFAULT_PAGE_LIMIT } from "~/lib/pagination";
 
 const optStr = z.string().optional().nullable();
@@ -39,13 +44,7 @@ const validateInstallments = (
   }
 };
 
-export const financialStatusZ = z.enum([
-  "draft",
-  "issued",
-  "approved",
-  "paid",
-  "cancelled",
-]);
+export const financialStatusZ = z.enum(FINANCIAL_STATUSES);
 
 const projectFinancialSchemaBase = z.object({
   projectId: z.string().uuid(),
@@ -96,17 +95,9 @@ const projectFinancialSchemaBase = z.object({
 
   qtyPartner: optNum,
   unitPricePartner: optNum,
-  partnerInstallment: z
-    .enum([
-      "1st",
-      "2nd",
-      "3rd",
-      "Final",
-    ])
-    .optional()
-    .nullable(),
+  partnerInstallment: z.enum(INSTALLMENTS).optional().nullable(),
   partnerInstallmentPercent: optPercent,
-  clientInstallment: z.enum(["1st", "2nd", "3rd", "Final"]).optional().nullable(),
+  clientInstallment: z.enum(INSTALLMENTS).optional().nullable(),
   clientInstallmentPercent: optPercent,
   // Optional redaction override for partner BAST and invoice PDFs only.
   partnerDocumentWorkLocation: optStr,
@@ -146,10 +137,10 @@ export const createProjectFinancialSchema = projectFinancialSchemaBase.superRefi
   validateInstallments(val, ctx);
 });
 
-export const createProjectFinancialBulkSchema = z.union([
-  createProjectFinancialSchema,
-  z.array(createProjectFinancialSchema).min(1).max(50),
-]);
+export const createProjectFinancialArraySchema = z
+  .array(createProjectFinancialSchema)
+  .min(1)
+  .max(PROJECT_FINANCIAL_BULK_MAX_ROWS);
 
 export const updateProjectFinancialSchema =
   projectFinancialSchemaBase.partial().superRefine(validateInstallments);
@@ -160,7 +151,7 @@ export const projectFinancialsExportQueryZ = z.object({
   material: z.string().max(500).optional(),
   status: financialStatusZ.optional(),
   flowDirection: z.enum(["in", "out"]).optional(),
-  installment: z.enum(["1st", "2nd", "3rd", "Final"]).optional(),
+  installment: z.enum(INSTALLMENTS).optional(),
   projectId: z.string().uuid().optional(),
   projectDetailId: z.string().uuid().optional(),
   regionId: z.string().uuid().optional(),
